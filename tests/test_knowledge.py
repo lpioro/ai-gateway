@@ -88,3 +88,67 @@ def test_knowledge_ui():
                        'id="knowledgeUpload"','id="knowledgeSources"',
                        'id="knowledgeSearch"','id="knowledgePreview"'):
             assert marker in html
+
+
+def test_retrieval_inspector_explains_approval_and_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(main,"DB",tmp_path/"inspector.db")
+    with TestClient(main.app) as client:
+        project=client.post("/api/projects",headers=HEADERS,json={"name":"Inspekcja"}).json()["id"]
+        approved=client.post("/api/knowledge/paste",headers=HEADERS,json={
+            "project_id":project,"title":"Instrukcja uruchomienia",
+            "content":"Uruchomienie serwera wymaga systemd i kontroli dziennika." * 12}).json()["id"]
+        pending=client.post("/api/knowledge/paste",headers=HEADERS,json={
+            "project_id":project,"title":"Wersja robocza",
+            "content":"Uruchomienie serwera wykonaj po weryfikacji." * 10}).json()["id"]
+        assert client.post("/api/knowledge/inspect",json={
+            "project_id":project,"question":"uruchomienie"}).status_code==401
+        before=client.post("/api/knowledge/inspect",headers=HEADERS,json={
+            "project_id":project,"question":"uruchomienie"}).json()
+        assert before["selected_count"]==0
+        assert all(m["reason"]=="pending_approval" for m in before["matches"])
+        assert "selected_text" not in before
+        client.patch("/api/knowledge/"+approved,headers=HEADERS,params={"project_id":project},
+                     json={"status":"approved"})
+        after=client.post("/api/knowledge/inspect",headers=HEADERS,json={
+            "project_id":project,"question":"uruchomienie"}).json()
+        assert after["selected_count"]>=1
+        assert any(m["included"] and m["source_id"]==approved for m in after["matches"])
+        assert any(m["reason"]=="pending_approval" and m["source_id"]==pending for m in after["matches"])
+        preview=client.post("/api/context/preview",headers=HEADERS,json={
+            "project_id":project,"question":"uruchomienie"}).json()
+        assert {s["source_id"] for s in preview["sources"]}=={
+            m["source_id"] for m in after["matches"] if m["included"]}
+        assert after["used_chars"]<=after["max_chars"]
+        assert after["retrieval_type"]=="sqlite_fts5_bm25"
+        wrong=client.post("/api/knowledge/inspect",headers=HEADERS,json={
+            "project_id":"other","question":"uruchomienie"})
+        assert wrong.status_code==404
+
+
+def test_retrieval_inspector_UI():
+    with TestClient(main.app) as client:
+        html=client.get("/").text
+        assert "knowledgeInspectorSummary" in html
+        assert "/api/knowledge/inspect" in html
+        assert "Dołączony do kontekstu" in html
+
+
+def test_inspector_approved_match_not_hidden_by_many_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(main,"DB",tmp_path/"pending-crowding.db")
+    with TestClient(main.app) as client:
+        project=client.post("/api/projects",headers=HEADERS,json={"name":"Dużo wersji roboczych"}).json()["id"]
+        approved=client.post("/api/knowledge/paste",headers=HEADERS,json={
+            "project_id":project,"title":"Właściwa instrukcja",
+            "content":"obslugaZdarzenia xxxxx"}).json()["id"]
+        client.patch("/api/knowledge/"+approved,headers=HEADERS,params={"project_id":project},
+                     json={"status":"approved"})
+        for n in range(16):
+            client.post("/api/knowledge/paste",headers=HEADERS,json={
+                "project_id":project,"title":f"Oczekująca wersja {n}",
+                "content":"obslugaZdarzenia "*40})
+        response=client.post("/api/knowledge/inspect",headers=HEADERS,json={
+            "project_id":project,"question":"obslugaZdarzenia"})
+        assert response.status_code==200
+        result=response.json()
+        assert any(m["included"] and m["source_id"]==approved for m in result["matches"])
+        assert result["selected_count"]>=1

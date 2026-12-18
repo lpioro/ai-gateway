@@ -119,6 +119,9 @@ button.secondary:hover{background:var(--surface2)}
 .knowledge-entry{border-top:1px solid var(--border);padding:13px 0}
 .knowledge-entry .muted{font-size:12px}
 .knowledge-entry .row{margin-top:8px}
+.knowledge-entry .knowledge-score{font-variant-numeric:tabular-nums}
+.knowledge-entry .knowledge-excerpt{white-space:pre-wrap;overflow-wrap:anywhere;max-height:125px;overflow:auto;padding:10px;border-radius:8px;background:var(--sidebar);font-size:12px}
+.knowledge-entry.selected{border-left:3px solid var(--accent);padding-left:12px}
 .knowledge-entry button{padding:6px 9px;font-size:12px}
 .note{border-left:3px solid var(--accent);padding:12px;background:var(--surface);color:var(--muted);font-size:13px;border-radius:6px;line-height:1.6}
 .themes{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
@@ -237,9 +240,10 @@ button.secondary:hover{background:var(--surface2)}
     <div id="knowledgeSources" class="muted">Połącz się i wybierz projekt.</div>
   </div>
   <div class="panel">
-    <h2><i class="bi bi-search"></i> Wyszukiwanie i kontrola retrievalu</h2>
-    <div class="row"><input id="knowledgeQuery" style="flex:1" placeholder="Pytanie lub słowa kluczowe…"><button id="knowledgeSearch" class="secondary">Szukaj</button></div>
-    <p class="muted" style="font-size:12px">Wyniki obejmują też źródła oczekujące, ale AI otrzyma tylko zatwierdzone.</p>
+    <h2><i class="bi bi-search"></i> Retrieval Inspector</h2>
+    <div class="row"><input id="knowledgeQuery" style="flex:1" placeholder="Pytanie lub słowa kluczowe…"><button id="knowledgeSearch" class="secondary">Sprawdź dobór kontekstu</button></div>
+    <p class="muted" style="font-size:12px">Inspekcja lokalna: pokazuje ranking FTS5, odrzucone fragmenty, status zatwierdzenia i budżet znaków. Nie wysyła zapytania do AI.</p>
+    <div id="knowledgeInspectorSummary" class="note">Wpisz pytanie i uruchom inspekcję.</div>
     <div id="knowledgeResults"></div>
   </div>
   <div class="panel"><h2><i class="bi bi-eye"></i> Podgląd źródła</h2><pre id="knowledgePreview" class="knowledge-preview">Wybierz źródło z listy.</pre></div>
@@ -393,21 +397,29 @@ $('knowledgeUpload').onclick=async()=>{
 $('knowledgeSearch').onclick=async()=>{
  const pid=knowledgeProject(),question=$('knowledgeQuery').value.trim();
  const el=$('knowledgeResults');el.replaceChildren();
+ const summary=$('knowledgeInspectorSummary');
  if(!pid||!question){knowledgeFeedback('Wybierz projekt i wpisz pytanie.');return}
+ summary.textContent='Analizowanie lokalnego indeksu…';
  try{
-  const r=await api('/api/knowledge/search',{method:'POST',headers:{'Content-Type':'application/json'},
+  const r=await api('/api/knowledge/inspect',{method:'POST',headers:{'Content-Type':'application/json'},
    body:JSON.stringify({project_id:pid,question})});
   if(!r.ok)throw Error(await knowledgeApiError(r));
   const result=await r.json();
-  if(!result.length){el.textContent='Brak dopasowań.';return}
-  for(const item of result){
-   const card=document.createElement('div');card.className='knowledge-entry';
+  summary.textContent='Wybrane: '+result.selected_count+' / '+result.matches.length
+   +' fragmentów · budżet: '+result.used_chars+' / '+result.max_chars
+   +' znaków. '+result.score_note;
+  if(!result.matches.length){el.textContent='Brak dopasowań. Spróbuj podać słowa występujące w źródłach.';return}
+  const reasons={selected:'Dołączony do kontekstu',pending_approval:'Oczekuje na zatwierdzenie',context_budget_or_limit:'Poza budżetem lub limitem fragmentów'};
+  for(const item of result.matches){
+   const card=document.createElement('div');card.className='knowledge-entry'+(item.included?' selected':'');
    const title=document.createElement('strong');title.textContent=item.title+' · fragment '+(item.position+1);
-   const label=document.createElement('div');label.className='muted';label.textContent=item.status==='approved'?'Zatwierdzone':'Oczekuje na weryfikację';
-   const excerpt=document.createElement('p');excerpt.textContent=item.body.slice(0,700);
-   card.append(title,label,excerpt);el.append(card)
+   const meta=document.createElement('div');meta.className='muted knowledge-score';
+   meta.textContent=(reasons[item.reason]||item.reason)+' · BM25: '+Number(item.score).toFixed(3)
+     +' · '+item.characters+' znaków';
+   const excerpt=document.createElement('div');excerpt.className='knowledge-excerpt';excerpt.textContent=item.excerpt;
+   card.append(title,meta,excerpt);el.append(card)
   }
- }catch(e){knowledgeFeedback('Błąd wyszukiwania: '+e.message)}
+ }catch(e){summary.textContent='Nie można wykonać inspekcji.';knowledgeFeedback('Błąd wyszukiwania: '+e.message)}
 };
 
 const views={profiles:'profilesView',chat:'chatView',memory:'memoryView',knowledge:'knowledgeView',models:'modelsView',observability:'observabilityView',settings:'settingsView'};

@@ -45,3 +45,56 @@ Przed aktualizacją zatrzymaj usługę i wykonaj kopię SQLite. Następnie pobie
 ## Co dalej?
 
 OCR skanów, obsługa większych plików/załączników, embeddingi i retrieval hybrydowy, podział na strony/sekcje w metadanych, szczegółowe cytowania, pliki źródłowe do pobrania, wersjonowanie oraz per-user autoryzacja.
+
+
+## Retrieval Inspector (wersja 1.1)
+
+W sekcji **Baza wiedzy → Retrieval Inspector** można sprawdzić wynik lokalnego wyszukiwania bez wywoływania dostawcy AI. Podawane informacje:
+- tytuł źródła, indeks fragmentu i krótki wycinek tekstu,
+- surowy wynik `bm25` SQLite (mniejsza liczba = wyższa pozycja w rankingu; **nie jest to prawdopodobieństwo ani procent podobieństwa**),
+- decyzja `selected`, `pending_approval`, `context_budget_or_limit`,
+- liczba wybranych fragmentów i realne wykorzystanie budżetu 4500 znaków.
+
+Endpoint `POST /api/knowledge/inspect` akceptuje JSON `{"project_id":"...","question":"..."}`, wymaga hasła Gateway i nie wysyła promptu do chmury. Wybór fragmentów w inspektorze jest realizowany przez tę samą funkcję co budowanie kontekstu dla czatu. Źródła oczekujące mogą być widoczne w inspektorze, ale **nie są wysyłane do modelu**.
+
+Ograniczenia: dopasowanie wyłącznie leksykalne FTS5 (bez embeddings), ranking BM25 i maksymalnie 4 fragmenty zatwierdzone; inspektor nie ocenia prawdziwości źródła. Nie zapewnia też jeszcze cytowania na poziomie stron PDF.
+
+## Plan wdrożenia labstack (kontrolowany)
+
+**Przed zmianą**
+1. Potwierdź wersję `main`, stan usługi i miejsce na dysku: `systemctl status ai-gateway`, `df -h /var/lib/ai-gateway`.
+2. Zatrzymaj usługę: `systemctl stop ai-gateway`.
+3. Zabezpiecz plik `/var/lib/ai-gateway/gateway.db` przez `cp -a` (usługa musi być zatrzymana), opcjonalnie wykonaj snapshot całego LXC.
+4. Zanotuj stary SHA: `cd /root/ai-gateway-src && git rev-parse HEAD`. Nie udostępniaj pliku `gateway.env`.
+
+**Aktualizacja**
+1. `git switch main && git pull --ff-only` po scaleniu PR i zakończeniu CI.
+2. `bash scripts/install-lxc.sh`.
+3. `systemctl restart ai-gateway` i `systemctl status ai-gateway --no-pager`.
+4. `curl -fsS http://127.0.0.1:8080/healthz` (lub adres sieciowy, zależnie od konfiguracji).
+5. W przeglądarce `Ctrl+F5`, połączenie z Gateway i inspekcja dokumentów.
+
+**Test akceptacyjny**
+1. W projekcie testowym wklej krótką notatkę i zaimportuj plik Markdown.
+2. Zanim zatwierdzisz źródła, wyszukaj ich charakterystyczne słowo: powinny być widoczne jako `pending_approval`, `selected_count=0`.
+3. Zatwierdź jedno źródło, powtórz inspekcję: powinno zostać wybrane i pokazane z BM25 i budżetem znaków.
+4. W `Pamięć projektu` wywołaj podgląd kontekstu dla tego samego pytania i porównaj wybrane identyfikatory źródeł.
+5. Sprawdź, że dokument z innego projektu nie pojawia się w wynikach.
+6. Sprawdź normalną odpowiedź OpenAI, wyłączony kontekst projektu oraz tryb `Tylko lokalnie`.
+7. Wycofaj zatwierdzenie, powtórz inspekcję. Dokument nie może być wybierany do kontekstu.
+8. Sprawdź `journalctl -u ai-gateway -n 100 --no-pager` i błędy interfejsu.
+
+**Rollback**
+1. `systemctl stop ai-gateway`.
+2. Zapisz osobno bieżącą bazę na wypadek potrzeby odzyskania nowych danych.
+3. Przywróć poprzedni SHA przez `git checkout <stary-sha>` i uruchom `bash scripts/install-lxc.sh`; następnie `systemctl restart ai-gateway`.
+4. Nie przywracaj starej kopii SQLite bez świadomej decyzji: nadpisanie bazy usuwa importy/rozmowy utworzone po backupie. Odwrócenie tylko kodu tej wersji nie wymaga migracji bazy.
+
+## Backlog następnych iteracji
+
+- **P1**: benchmark retrievalu (zestaw pytań i oczekiwanych źródeł, precision@k, brak wycieku pomiędzy projektami);
+- **P1**: metryki zapytań i tokenów, oddzielnie od treści dokumentów;
+- **P2**: hybrydowy FTS5 + embeddings lokalne, opcjonalne i uruchamiane po pomiarze wydajności 4 GB RAM;
+- **P2**: pochodzenie odpowiedzi: cytowanie dokumentu, numer fragmentu, docelowo strony PDF;
+- **P2**: limity czasu ekstrakcji i izolacja parserów w procesach pomocniczych; przygotowanie ścieżki pod OCR i większe dokumenty;
+- **P3**: wersjonowanie źródeł, ponowne indeksowanie i polityka retencji.

@@ -66,7 +66,7 @@ Project-scoped, approval-gated local memory using SQLite FTS5: select a project,
 
 ## Knowledge Base
 
-In **Baza wiedzy**, select a project, paste text or upload a document, inspect the extracted content, and explicitly approve the source before it can appear in model context. Original files are not retained; extracted text is chunked and stored in SQLite FTS5. Only approved sources enter the prompt when project context is enabled. See [Knowledge Base guide](deploy/KNOWLEDGE.md).
+In **Baza wiedzy**, select a project, paste text or upload a document, inspect the extracted content, and explicitly approve the source before it can appear in model context. Original files are not retained; extracted text is chunked and stored in SQLite FTS5. Only approved sources enter the prompt when project context is enabled. The **Retrieval Inspector** shows FTS5 scores, selected/excluded fragments and context character budget without calling an AI provider. See [Knowledge Base guide](deploy/KNOWLEDGE.md).
 
 ## API
 
