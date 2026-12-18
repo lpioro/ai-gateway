@@ -131,3 +131,24 @@ def test_retrieval_inspector_UI():
         assert "knowledgeInspectorSummary" in html
         assert "/api/knowledge/inspect" in html
         assert "Dołączony do kontekstu" in html
+
+
+def test_inspector_approved_match_not_hidden_by_many_pending(tmp_path, monkeypatch):
+    monkeypatch.setattr(main,"DB",tmp_path/"pending-crowding.db")
+    with TestClient(main.app) as client:
+        project=client.post("/api/projects",headers=HEADERS,json={"name":"Dużo wersji roboczych"}).json()["id"]
+        approved=client.post("/api/knowledge/paste",headers=HEADERS,json={
+            "project_id":project,"title":"Właściwa instrukcja",
+            "content":"obslugaZdarzenia xxxxx"}).json()["id"]
+        client.patch("/api/knowledge/"+approved,headers=HEADERS,params={"project_id":project},
+                     json={"status":"approved"})
+        for n in range(16):
+            client.post("/api/knowledge/paste",headers=HEADERS,json={
+                "project_id":project,"title":f"Oczekująca wersja {n}",
+                "content":"obslugaZdarzenia "*40})
+        response=client.post("/api/knowledge/inspect",headers=HEADERS,json={
+            "project_id":project,"question":"obslugaZdarzenia"})
+        assert response.status_code==200
+        result=response.json()
+        assert any(m["included"] and m["source_id"]==approved for m in result["matches"])
+        assert result["selected_count"]>=1
