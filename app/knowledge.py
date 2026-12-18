@@ -154,17 +154,27 @@ def inspect_retrieval(db, project_id, question, max_chars=4500, limit=12):
     Pending documents are visible in the inspector but never selected.
     """
     matches = retrieve(db, project_id, question, limit=limit, approved_only=False)
+    # Approved-only retrieval must not be crowded out by pending items in the
+    # inspection window. Preserve the same ranking as the chat context used.
+    approved_matches = retrieve(db, project_id, question, limit=4, approved_only=True)
+    seen = {(m["source_id"], m["position"]) for m in matches}
+    matches.extend(m for m in approved_matches if (m["source_id"], m["position"]) not in seen)
     selected, used = [], 0
+    selected_keys = set()
+    for item in approved_matches:
+        excerpt = item["body"][:1300]
+        formatted = f"[Źródło: {item['title']} / {item['source_id']}]\n{excerpt}"
+        if used + len(formatted) > max_chars:
+            break
+        selected.append(formatted)
+        used += len(formatted)
+        selected_keys.add((item["source_id"],item["position"]))
     results = []
     for item in matches:
         excerpt = item["body"][:1300]
         formatted = f"[Źródło: {item['title']} / {item['source_id']}]\n{excerpt}"
         approved = item["status"] == "approved"
-        fits = used + len(formatted) <= max_chars
-        included = approved and fits and len(selected) < 4
-        if included:
-            selected.append(formatted)
-            used += len(formatted)
+        included = (item["source_id"],item["position"]) in selected_keys
         reason = "selected" if included else ("pending_approval" if not approved else "context_budget_or_limit")
         results.append({
             "source_id": item["source_id"],
