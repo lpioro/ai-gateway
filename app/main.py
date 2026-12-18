@@ -285,6 +285,16 @@ async def knowledge_search(req: KnowledgeSearch):
         ensure_project(db,req.project_id)
         return knowledge.retrieve(db,req.project_id,req.question,approved_only=False)
 
+@app.post("/api/knowledge/inspect", dependencies=[Depends(authenticated)])
+async def knowledge_inspect(req: KnowledgeSearch):
+    """No provider call; inspect FTS5 ranking and approval/context-budget decisions."""
+    with conn() as db:
+        ensure_project(db,req.project_id)
+        result=knowledge.inspect_retrieval(db,req.project_id,req.question)
+        # Keep raw source chunks server-side; only excerpts are returned.
+        result.pop("selected_text", None)
+        return result
+
 @app.get("/api/knowledge/{source_id}", dependencies=[Depends(authenticated)])
 async def knowledge_get(source_id: str, project_id: str):
     with conn() as db:
